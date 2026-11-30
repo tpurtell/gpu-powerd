@@ -715,3 +715,28 @@ fn every_sample_is_published_to_the_stream() {
     assert!(gpu["plan"]["bound"].is_string() && gpu["plan"]["reason"].is_string());
     assert!(gpu["model"]["confident"].is_boolean());
 }
+
+#[test]
+fn cumulative_cap_weights_the_previous_setting_across_reload_and_skipped_samples() {
+    let mut rig = Rig::new(cool_plant(), "max_w=450");
+    let first = rig.daemon.tick(1.0).unwrap().gpus[0].clone();
+    assert_eq!(first.power_counters.cap_seconds, 0.0);
+    rig.reload("max_w=350");
+    let second = rig.daemon.tick(2.5).unwrap().gpus[0].clone();
+    assert_ne!(first.limit_w, second.limit_w);
+    let third = rig.daemon.tick(4.0).unwrap().gpus[0].clone();
+    let counters = third.power_counters;
+    assert_eq!(
+        counters.cap_watt_seconds,
+        2.5 * f64::from(first.limit_w.unwrap()) + 4.0 * f64::from(second.limit_w.unwrap())
+    );
+    assert_eq!(counters.cap_seconds, 6.5);
+    assert_eq!(counters.power_seconds, 6.5);
+    assert_eq!(counters.estimated_energy_j, 30.0 * 6.5);
+    rig.plant.borrow_mut().gpus[0].fake_temp_c = Some(255.0);
+    rig.daemon.tick(1.0).unwrap();
+    rig.plant.borrow_mut().gpus[0].fake_temp_c = None;
+    let recovered = rig.daemon.tick(1.0).unwrap().gpus[0].power_counters;
+    assert_eq!(recovered.power_seconds, 6.5);
+    assert_eq!(recovered.cap_seconds, 8.5);
+}

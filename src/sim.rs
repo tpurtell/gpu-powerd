@@ -102,6 +102,7 @@ impl Plant {
         let capped = busy && draw >= g.limit_w - 0.5;
         Reading {
             temperature_c: temp,
+            total_energy_mj: None,
             power_w: (draw * 1000.0).round() / 1000.0,
             utilization_pct: if busy { 100.0 } else { 0.0 },
             mem_utilization_pct: if busy { 60.0 } else { 0.0 },

@@ -26,6 +26,8 @@ pub struct DeviceInfo {
 pub struct Reading {
     pub temperature_c: f64,
     pub power_w: f64,
+    /// NVML board energy since driver load, in millijoules, when available.
+    pub total_energy_mj: Option<u64>,
     pub utilization_pct: f64,
     /// Memory controller utilization (percent).
     pub mem_utilization_pct: f64,
@@ -63,6 +65,7 @@ impl Reading {
         Self {
             temperature_c,
             power_w,
+            total_energy_mj: None,
             utilization_pct,
             mem_utilization_pct: 0.0,
             limit_w,

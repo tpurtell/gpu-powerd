@@ -125,6 +125,7 @@ pub struct Nvml {
     shutdown: VoidFn,
     temperature: TemperatureFn,
     power: UintFn,
+    energy: Option<unsafe extern "C" fn(Device, *mut c_ulonglong) -> Ret>,
     limit: UintFn,
     utilization: UtilizationFn,
     set_limit: SetLimitFn,
@@ -178,6 +179,7 @@ impl Nvml {
             error_string: required(&library, "nvmlErrorString")?,
             shutdown: required(&library, "nvmlShutdown")?,
             temperature: required(&library, "nvmlDeviceGetTemperature")?,
+            energy: symbol(&library, "nvmlDeviceGetTotalEnergyConsumption"),
             power: required(&library, "nvmlDeviceGetPowerUsage")?,
             limit: required(&library, "nvmlDeviceGetEnforcedPowerLimit")?,
             utilization: required(&library, "nvmlDeviceGetUtilizationRates")?,
@@ -491,7 +493,13 @@ impl Backend for Nvml {
             },
         };
         let memory = self.read_memory(handle).unwrap_or([None; 4]);
+        let total_energy_mj = self.energy.and_then(|read| {
+            let mut value = 0;
+            // SAFETY: handle is live and value is a valid unsigned long long output.
+            (unsafe { read(handle, &mut value) } == SUCCESS).then_some(value)
+        });
         Ok(Reading {
+            total_energy_mj,
             temperature_c: f64::from(temperature),
             power_w: f64::from(power_mw) / 1000.0,
             utilization_pct: f64::from(utilization.gpu),

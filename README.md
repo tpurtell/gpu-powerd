@@ -249,6 +249,18 @@ as the stream. For each GPU it holds:
   `mem_reserved_mib`; any unreadable value is null) and active throttle reasons;
 - `processes`: the compute processes (`pid`, `used_mib`) as of the last `process_read_s`
   refresh, null when off or unreadable;
+- `power_counters`: cumulative applied-cap watt-seconds (`cap_watt_seconds`) and
+  covered seconds (`cap_seconds`). For two running samples of the same GPU UUID,
+  host, PID and `started_unix_s`, divide the difference in watt-seconds by the
+  positive difference in seconds for the average daemon-set cap in watts. This
+  includes intervening ticks even when a consumer skips them. Keep a new
+  baseline after restart. Timing uses monotonic control ticks.
+- `reading.total_energy_mj`: optional NVIDIA energy meter. Divide a nonnegative
+  difference by 1000 and by elapsed seconds to get average draw in watts; discard
+  intervals crossing a meter reset. Alternatively use differences in
+  `power_counters.estimated_energy_j` and `power_seconds`: this integrates
+  measured draw between consecutive valid samples and excludes sensor gaps.
+  Combine history buckets by summing numerator and denominator separately.
 - the smoothed values, demand and share;
 - the model summary and its corrected gain.
 

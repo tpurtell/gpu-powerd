@@ -58,6 +58,15 @@ fn enabled(path: &Path) -> bool {
     !path.as_os_str().is_empty()
 }
 
+/// Cumulative telemetry for one GPU and daemon run.
+#[derive(Clone, Copy, Default, Debug, Serialize)]
+pub struct PowerCounters {
+    pub cap_watt_seconds: f64,
+    pub cap_seconds: f64,
+    pub estimated_energy_j: f64,
+    pub power_seconds: f64,
+}
+
 /// One GPU's line in the state file and the stream.
 #[derive(Clone, Debug, Serialize)]
 pub struct GpuState {
@@ -75,6 +84,7 @@ pub struct GpuState {
     pub target_c: f64,
     pub hard_c: f64,
     pub reading: Option<Reading>,
+    pub power_counters: PowerCounters,
     /// Compute processes and their VRAM (refreshed every `process_read_s`); `None` when off or unreadable.
     pub processes: Option<Vec<ProcessUse>>,
     /// Active clock event (throttle) reasons, by name.
@@ -92,6 +102,7 @@ pub struct State {
     pub updated: f64,
     pub host: String,
     pub pid: u32,
+    pub started_unix_s: f64,
     pub running: bool,
     pub period_s: f64,
     pub budget_w: f64,
@@ -120,6 +131,8 @@ pub struct Daemon<B: Backend> {
     controller: Controller,
     models: Vec<ThermalModel>,
     windows: Vec<WindowAccumulator>,
+    started_unix_s: f64,
+    counters: Vec<PowerCounters>,
     applied: Vec<Option<u32>>,
     applied_at: Vec<f64>,
     /// Seconds since start (sum of `dt`).
@@ -151,6 +164,8 @@ impl<B: Backend> Daemon<B> {
             controller: Controller::new(n),
             models,
             windows: vec![WindowAccumulator::default(); n],
+            started_unix_s: now_unix(),
+            counters: vec![PowerCounters::default(); n],
             applied: vec![None; n],
             applied_at: vec![f64::NEG_INFINITY; n],
             clock: 0.0,
@@ -200,6 +215,23 @@ impl<B: Backend> Daemon<B> {
         let n = self.models.len();
         let readings: Vec<Result<Reading, String>> =
             (0..n).map(|i| self.backend.read(i).map_err(|e| e.to_string())).collect();
+        // Charge the elapsed interval to the previous applied cap. The first tick
+        // has no observed interval. Only integrate draw between two valid samples.
+        if let Some(last) = &self.last {
+            for (i, counters) in self.counters.iter_mut().enumerate() {
+                if let Some(watts) = self.applied[i] {
+                    counters.cap_watt_seconds += f64::from(watts) * dt;
+                    counters.cap_seconds += dt;
+                }
+                if let (Some(previous), Ok(current)) = (&last.gpus[i].reading, &readings[i])
+                    && crate::control::plausible(previous).is_ok()
+                    && crate::control::plausible(current).is_ok()
+                {
+                    counters.estimated_energy_j += (previous.power_w + current.power_w) * 0.5 * dt;
+                    counters.power_seconds += dt;
+                }
+            }
+        }
         let fit = fit_settings(&self.settings.config);
         let c = &self.settings.config;
         let summaries: Vec<ModelSummary> = self.models.iter().map(|m| m.summary(&fit)).collect();
@@ -257,6 +289,7 @@ impl<B: Backend> Daemon<B> {
                 name: devices[i].name.clone(),
                 pci: devices[i].pci.clone(),
                 limit_w: self.applied[i],
+                power_counters: self.counters[i],
                 base_w: self.settings.gpus[i].base_w,
                 max_w: self.settings.gpus[i].max_w,
                 fallback_w: self.settings.gpus[i].fallback_w,
@@ -288,6 +321,7 @@ impl<B: Backend> Daemon<B> {
             updated: now_unix(),
             host: hostname(),
             pid: std::process::id(),
+            started_unix_s: self.started_unix_s,
             running: true,
             period_s: c.period_s,
             budget_w: self.settings.budget_w,
